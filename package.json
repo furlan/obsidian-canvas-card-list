@@ -1,0 +1,19 @@
+{
+  "name": "obsidian-canvas-worktree-list",
+  "version": "1.0.0",
+  "private": true,
+  "description": "List numbered text cards from the active Obsidian Canvas.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "node scripts/build.mjs",
+    "build": "node scripts/build.mjs production",
+    "install:test-vault": "node scripts/install.mjs",
+    "test": "esbuild tests/canvas.test.ts --bundle --platform=node --format=cjs --outfile=.test-build/canvas.test.cjs && node --test .test-build/canvas.test.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.17",
+    "esbuild": "^0.25.5",
+    "obsidian": "^1.8.7",
+    "typescript": "^5.8.3"
+  }
+}

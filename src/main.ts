@@ -4,6 +4,28 @@ import { HistoryCard, HistoryTracker, canvasPathFromHistory, historyPath } from 
 
 const VIEW_TYPE = "canvas-worktree-list";
 
+function relativeDeletionTime(timestamp: string | null): string {
+  const difference = timestamp === null ? NaN : Date.parse(timestamp) - Date.now();
+  if (!Number.isFinite(difference)) {
+    throw new Error("Deleted card has an invalid deletion timestamp.");
+  }
+  const units: [Intl.RelativeTimeFormatUnit, number][] = [
+    ["year", 365 * 24 * 60 * 60 * 1000],
+    ["month", 30 * 24 * 60 * 60 * 1000],
+    ["day", 24 * 60 * 60 * 1000],
+    ["hour", 60 * 60 * 1000],
+    ["minute", 60 * 1000],
+    ["second", 1000]
+  ];
+  const formatter = new Intl.RelativeTimeFormat("en", { numeric: "always" });
+  for (const [unit, duration] of units) {
+    if (Math.abs(difference) >= duration) {
+      return formatter.format(Math.trunc(difference / duration), unit);
+    }
+  }
+  return "just now";
+}
+
 class CanvasListView extends ItemView {
   constructor(leaf: WorkspaceLeaf, private readonly plugin: CanvasWorktreePlugin) {
     super(leaf);
@@ -59,10 +81,11 @@ class CanvasListView extends ItemView {
       }
       for (const [number, cards] of Array.from(groups).sort(([a], [b]) => a - b)) {
         const group = container.createEl("details");
-        group.createEl("summary", { text: number === 10 ? "🔟" : `${number}\uFE0F\u20E3` });
+        const emoji = number === 10 ? "🔟" : `${number}\uFE0F\u20E3`;
+        group.createEl("summary", { text: `${emoji} (${cards.length})` });
         for (const card of cards) {
           const row = group.createEl("div", { text: card.line });
-          setTooltip(row, `Deletion detected: ${card.deletedAt}\n\n${card.text}`);
+          setTooltip(row, relativeDeletionTime(card.deletedAt));
         }
       }
     }

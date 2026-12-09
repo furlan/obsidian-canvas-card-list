@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { buildSync } from "esbuild";
 import { CanvasState } from "../src/canvas-controller";
-import { historyPath, parseHistory } from "../src/history";
+import { HistoryCard, historyPath, parseHistory } from "../src/history";
 
 class Element {
   children: Element[] = [];
@@ -152,10 +152,14 @@ const bundle = buildSync({
   format: "cjs", external: ["obsidian"], write: false
 }).outputFiles[0].text;
 
-function startPlugin(app: App): { plugin: BuiltPlugin; view: ItemView } {
+function startPlugin(app: App, now = () => Date.now()): { plugin: BuiltPlugin; view: ItemView } {
+  class Clock extends Date {
+    static now(): number { return now(); }
+  }
   const module: { exports: { default?: new (app: App) => BuiltPlugin } } = { exports: {} };
   runInNewContext(bundle, {
     module, exports: module.exports,
+    Date: Clock,
     console: { error: (...args: unknown[]) => app.errors.push(args) },
     require: (name: string) => {
       assert.equal(name, "obsidian");
@@ -229,22 +233,56 @@ test("sidebar groups deleted cards by number with disclosure arrows and keeps ca
   assert.deepEqual(rows.map((element) => element.text),
     ["0️⃣ Zero", "1️⃣ First", "1\u20E3 Another", "2️⃣ Second", "🔟 Ten"]);
   assert.ok(rows.every((element) => element.tag === "div"));
-  const state = plugin.controller.state;
-  assert.equal(state.kind, "ready");
-  if (state.kind === "ready") {
-    assert.deepEqual(rows.map((element) => element.tooltip), Array.from(state.deleted, (card) =>
-      `Deletion detected: ${card.deletedAt}\n\n${card.text}`));
-  }
-  assert.ok(rows.find((element) => element.text === "1️⃣ First")?.tooltip?.includes("Full <b>text</b>"));
+  assert.equal(plugin.controller.state.kind, "ready");
+  assert.ok(rows.every((element) =>
+    /^(?:just now|\d+ (?:seconds?|minutes?|hours?|days?|months?|years?) ago)$/.test(element.tooltip ?? "")));
+  assert.ok(rows.every((element) => !element.tooltip?.includes(element.text ?? "") &&
+    !element.tooltip?.includes("Full <b>text</b>")));
   assert.equal(elements.some((element) => element.text === "1️⃣ First\nFull <b>text</b>"), false);
   const groups = view.contentEl.children.filter((element) => element.tag === "details");
-  assert.deepEqual(groups.map((group) => group.children[0].text), ["0️⃣", "1️⃣", "2️⃣", "🔟"]);
+  assert.deepEqual(groups.map((group) => group.children[0].text),
+    ["0️⃣ (1)", "1️⃣ (2)", "2️⃣ (1)", "🔟 (1)"]);
   assert.ok(groups.every((group) => group.children[0].tag === "summary"));
   assert.deepEqual(groups[1].children.slice(1).map((element) => element.text),
     ["1️⃣ First", "1\u20E3 Another"]);
   assert.ok(groups.every((group) => group.children.slice(1).every((element) => element.tag === "div")));
   assert.equal(elements.some((element) => element.tag === "ul" || element.tag === "li"), false);
   assert.deepEqual(app.errors, []);
+});
+
+test("deleted card hover shows only relative dates at unit boundaries", () => {
+  const now = Date.parse("2026-12-08T20:00:00.000Z");
+  const app = { vault: new Vault(), workspace: new Workspace(), errors: [] };
+  const { view } = startPlugin(app, () => now);
+  const card: HistoryCard = {
+    id: "a", line: "4️⃣ Card name", text: "4️⃣ Card name\nFull text",
+    number: 4, originalNumber: 4, firstSeen: new Date(now).toISOString(),
+    lastSeen: new Date(now).toISOString(), deletedAt: null, deletions: []
+  };
+  const day = 24 * 60 * 60 * 1000;
+  const cases: Array<[number, string]> = [
+    [999, "just now"],
+    [1000, "1 second ago"],
+    [59 * 1000, "59 seconds ago"],
+    [60 * 1000, "1 minute ago"],
+    [60 * 60 * 1000, "1 hour ago"],
+    [day - 1000, "23 hours ago"],
+    [day, "1 day ago"],
+    [2 * day, "2 days ago"],
+    [30 * day, "1 month ago"],
+    [365 * day, "1 year ago"],
+    [-day, "in 1 day"]
+  ];
+  for (const [age, expected] of cases) {
+    view.render({
+      kind: "ready", file: { path: "Test.canvas", name: "Test.canvas" }, entries: [],
+      deleted: [{ ...card, deletedAt: new Date(now - age).toISOString() }]
+    });
+    const rows = flatten(view.contentEl).filter((element) => element.tooltip !== undefined);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].tooltip, expected);
+    assert.equal(rows[0].text, "4️⃣ Card name");
+  }
 });
 
 test("plugin tracks background changes, undo, rename and offline deletion after restart", async () => {

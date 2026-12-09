@@ -1,6 +1,6 @@
 import { FileView, ItemView, Notice, Plugin, TFile, WorkspaceLeaf, setTooltip } from "obsidian";
 import { CanvasController, CanvasState } from "./canvas-controller";
-import { HistoryTracker, canvasPathFromHistory, historyPath } from "./history";
+import { HistoryCard, HistoryTracker, canvasPathFromHistory, historyPath } from "./history";
 
 const VIEW_TYPE = "canvas-worktree-list";
 
@@ -51,9 +51,19 @@ class CanvasListView extends ItemView {
       if (state.deleted.length === 0) {
         container.createEl("p", { text: "No deleted numbered cards." });
       }
+      const groups = new Map<number, HistoryCard[]>();
       for (const card of state.deleted) {
-        const row = container.createEl("div", { text: card.line });
-        setTooltip(row, `Deletion detected: ${card.deletedAt}\n\n${card.text}`);
+        const cards = groups.get(card.number) ?? [];
+        cards.push(card);
+        groups.set(card.number, cards);
+      }
+      for (const [number, cards] of Array.from(groups).sort(([a], [b]) => a - b)) {
+        const group = container.createEl("details");
+        group.createEl("summary", { text: number === 10 ? "🔟" : `${number}\uFE0F\u20E3` });
+        for (const card of cards) {
+          const row = group.createEl("div", { text: card.line });
+          setTooltip(row, `Deletion detected: ${card.deletedAt}\n\n${card.text}`);
+        }
       }
     }
   }

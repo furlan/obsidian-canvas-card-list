@@ -182,10 +182,11 @@ async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-function numberedCanvas(): string {
+function numberedCanvas(extra: Array<{ id: string; text: string }> = []): string {
   return JSON.stringify({ nodes: [
     { id: "a", type: "text", text: "1️⃣ First\nFull <b>text</b>", x: 0, y: 0 },
-    { id: "b", type: "text", text: "2️⃣ Second", x: 0, y: 1 }
+    { id: "b", type: "text", text: "2️⃣ Second", x: 0, y: 1 },
+    ...extra.map((card) => ({ ...card, type: "text", x: 0, y: 2 }))
   ] });
 }
 
@@ -199,9 +200,13 @@ async function readHistory(vault: Vault, canvasPath: string): Promise<string> {
   return vault.read(file);
 }
 
-test("sidebar shows deleted card history on hover without disclosure controls, including an empty current list", async () => {
+test("sidebar groups deleted cards by number with disclosure arrows and keeps card history on hover", async () => {
   const vault = new Vault();
-  const file = await vault.create("Test.canvas", numberedCanvas());
+  const file = await vault.create("Test.canvas", numberedCanvas([
+    { id: "ten", text: "🔟 Ten" },
+    { id: "zero", text: "0️⃣ Zero" },
+    { id: "c", text: "1\u20E3 Another" }
+  ]));
   const workspace = new Workspace();
   workspace.active = new FileView("canvas", file);
   workspace.leaves.push({ view: workspace.active });
@@ -210,8 +215,9 @@ test("sidebar shows deleted card history on hover without disclosure controls, i
   await settle();
   assert.equal(plugin.controller.state.kind, "ready");
   const currentRows = view.contentEl.children.filter((element) =>
-    element.tag === "div" && element.text?.startsWith("1️⃣"));
-  assert.equal(currentRows.length, 1);
+    element.tag === "div" && element.text?.startsWith("1"));
+  assert.equal(currentRows.length, 2);
+  assert.equal(flatten(view.contentEl).some((element) => element.tag === "details"), false);
   vault.contents.set(file.path, '{"nodes":[]}');
   vault.emit("modify", file);
   await settle();
@@ -220,7 +226,8 @@ test("sidebar shows deleted card history on hover without disclosure controls, i
   const deleted = elements.findIndex((element) => element.tag === "h5" && element.text === "Deleted cards");
   assert.ok(empty >= 0 && deleted > empty);
   const rows = elements.filter((element) => element.tooltip !== undefined);
-  assert.deepEqual(rows.map((element) => element.text), ["1️⃣ First", "2️⃣ Second"]);
+  assert.deepEqual(rows.map((element) => element.text),
+    ["0️⃣ Zero", "1️⃣ First", "1\u20E3 Another", "2️⃣ Second", "🔟 Ten"]);
   assert.ok(rows.every((element) => element.tag === "div"));
   const state = plugin.controller.state;
   assert.equal(state.kind, "ready");
@@ -228,9 +235,14 @@ test("sidebar shows deleted card history on hover without disclosure controls, i
     assert.deepEqual(rows.map((element) => element.tooltip), Array.from(state.deleted, (card) =>
       `Deletion detected: ${card.deletedAt}\n\n${card.text}`));
   }
-  assert.ok(rows[0].tooltip?.includes("Full <b>text</b>"));
+  assert.ok(rows.find((element) => element.text === "1️⃣ First")?.tooltip?.includes("Full <b>text</b>"));
   assert.equal(elements.some((element) => element.text === "1️⃣ First\nFull <b>text</b>"), false);
-  assert.equal(elements.some((element) => element.tag === "details" || element.tag === "summary"), false);
+  const groups = view.contentEl.children.filter((element) => element.tag === "details");
+  assert.deepEqual(groups.map((group) => group.children[0].text), ["0️⃣", "1️⃣", "2️⃣", "🔟"]);
+  assert.ok(groups.every((group) => group.children[0].tag === "summary"));
+  assert.deepEqual(groups[1].children.slice(1).map((element) => element.text),
+    ["1️⃣ First", "1\u20E3 Another"]);
+  assert.ok(groups.every((group) => group.children.slice(1).every((element) => element.tag === "div")));
   assert.equal(elements.some((element) => element.tag === "ul" || element.tag === "li"), false);
   assert.deepEqual(app.errors, []);
 });

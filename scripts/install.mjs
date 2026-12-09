@@ -13,4 +13,4 @@ if (!statSync(obsidianDir).isDirectory()) {
 for (const file of files) accessSync(join(root, file));
 mkdirSync(pluginDir, { recursive: true });
 for (const file of files) copyFileSync(join(root, file), join(pluginDir, file));
-console.log(`Installed Canvas Worktree List in ${pluginDir}`);
+console.log(`Installed Canvas Card List in ${pluginDir}`);

@@ -1,9 +1,9 @@
 {
   "id": "canvas-worktree-list",
-  "name": "Canvas Worktree List",
+  "name": "Canvas Card List",
   "version": "1.0.0",
   "minAppVersion": "1.8.7",
   "description": "List numbered text cards from the active Canvas in a sidebar.",
-  "author": "Canvas Worktree List contributors",
+  "author": "Canvas Card List contributors",
   "isDesktopOnly": false
 }

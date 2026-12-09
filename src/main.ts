@@ -13,7 +13,7 @@ class CanvasListView extends ItemView {
   }
 
   getDisplayText(): string {
-    return "Canvas worktree list";
+    return "Canvas Card List";
   }
 
   getIcon(): string {
@@ -27,7 +27,7 @@ class CanvasListView extends ItemView {
   render(state: CanvasState): void {
     const container = this.contentEl;
     container.empty();
-    container.createEl("h4", { text: "Canvas worktree list" });
+    container.createEl("h4", { text: "Canvas Card List" });
 
     if (state.kind === "no-canvas") {
       container.createEl("p", { text: "Open a Canvas to list its numbered text cards." });
@@ -60,13 +60,13 @@ export default class CanvasWorktreePlugin extends Plugin {
     this.registerView(VIEW_TYPE, (leaf) => new CanvasListView(leaf, this));
     this.addCommand({
       id: "open-canvas-worktree-list",
-      name: "Open Canvas worktree list",
+      name: "Open Canvas Card List",
       callback: async () => {
         try {
           await this.openView();
         } catch (error: unknown) {
-          console.error("Could not open the Canvas worktree list sidebar:", error);
-          new Notice("Could not open the Canvas worktree list sidebar. See the console for details.");
+          console.error("Could not open the Canvas Card List sidebar:", error);
+          new Notice("Could not open the Canvas Card List sidebar. See the console for details.");
         }
       }
     });
@@ -119,7 +119,7 @@ export default class CanvasWorktreePlugin extends Plugin {
     if (!leaf) {
       const rightLeaf = this.app.workspace.getRightLeaf(false);
       if (!rightLeaf) {
-        new Notice("Could not open the Canvas worktree list sidebar.");
+        new Notice("Could not open the Canvas Card List sidebar.");
         return;
       }
       leaf = rightLeaf;

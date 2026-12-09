@@ -8,6 +8,7 @@ import { historyPath, parseHistory } from "../src/history";
 class Element {
   children: Element[] = [];
   style: { whiteSpace?: string } = {};
+  tooltip?: string;
 
   constructor(readonly tag = "div", readonly text?: string) {}
 
@@ -160,6 +161,7 @@ function startPlugin(app: App): { plugin: BuiltPlugin; view: ItemView } {
       assert.equal(name, "obsidian");
       return {
         Plugin, FileView, ItemView, TFile: File,
+        setTooltip: (element: Element, tooltip: string) => { element.tooltip = tooltip; },
         Notice: class { constructor(message: string) { app.errors.push(message); } }
       };
     }
@@ -197,7 +199,7 @@ async function readHistory(vault: Vault, canvasPath: string): Promise<string> {
   return vault.read(file);
 }
 
-test("sidebar renders plain rows and deleted cards with full text, including an empty current list", async () => {
+test("sidebar shows deleted card history on hover without disclosure controls, including an empty current list", async () => {
   const vault = new Vault();
   const file = await vault.create("Test.canvas", numberedCanvas());
   const workspace = new Workspace();
@@ -217,12 +219,18 @@ test("sidebar renders plain rows and deleted cards with full text, including an 
   const empty = elements.findIndex((element) => element.text === "No numbered text cards found.");
   const deleted = elements.findIndex((element) => element.tag === "h5" && element.text === "Deleted cards");
   assert.ok(empty >= 0 && deleted > empty);
-  assert.equal(elements.filter((element) => element.tag === "details").length, 2);
-  assert.deepEqual(elements.filter((element) => element.tag === "summary").map((element) =>
-    element.text), ["1️⃣ First", "2️⃣ Second"]);
-  const fullText = elements.find((element) => element.text === "1️⃣ First\nFull <b>text</b>");
-  assert.ok(fullText);
-  assert.equal(fullText.style.whiteSpace, "pre-wrap");
+  const rows = elements.filter((element) => element.tooltip !== undefined);
+  assert.deepEqual(rows.map((element) => element.text), ["1️⃣ First", "2️⃣ Second"]);
+  assert.ok(rows.every((element) => element.tag === "div"));
+  const state = plugin.controller.state;
+  assert.equal(state.kind, "ready");
+  if (state.kind === "ready") {
+    assert.deepEqual(rows.map((element) => element.tooltip), Array.from(state.deleted, (card) =>
+      `Deletion detected: ${card.deletedAt}\n\n${card.text}`));
+  }
+  assert.ok(rows[0].tooltip?.includes("Full <b>text</b>"));
+  assert.equal(elements.some((element) => element.text === "1️⃣ First\nFull <b>text</b>"), false);
+  assert.equal(elements.some((element) => element.tag === "details" || element.tag === "summary"), false);
   assert.equal(elements.some((element) => element.tag === "ul" || element.tag === "li"), false);
   assert.deepEqual(app.errors, []);
 });

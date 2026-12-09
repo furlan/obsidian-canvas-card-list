@@ -1,4 +1,4 @@
-import { FileView, ItemView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
+import { FileView, ItemView, Notice, Plugin, TFile, WorkspaceLeaf, setTooltip } from "obsidian";
 import { CanvasController, CanvasState } from "./canvas-controller";
 import { HistoryTracker, canvasPathFromHistory, historyPath } from "./history";
 
@@ -52,11 +52,8 @@ class CanvasListView extends ItemView {
         container.createEl("p", { text: "No deleted numbered cards." });
       }
       for (const card of state.deleted) {
-        const details = container.createEl("details");
-        details.createEl("summary", { text: card.line });
-        details.createEl("p", { text: `Deletion detected: ${card.deletedAt}` });
-        const text = details.createEl("div", { text: card.text });
-        text.style.whiteSpace = "pre-wrap";
+        const row = container.createEl("div", { text: card.line });
+        setTooltip(row, `Deletion detected: ${card.deletedAt}\n\n${card.text}`);
       }
     }
   }

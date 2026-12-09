@@ -42,9 +42,8 @@ class CanvasListView extends ItemView {
     } else if (state.entries.length === 0) {
       container.createEl("p", { text: "No numbered text cards found." });
     } else {
-      const list = container.createEl("ul");
       for (const entry of state.entries) {
-        list.createEl("li", { text: entry.line });
+        container.createEl("div", { text: entry.line });
       }
     }
   }

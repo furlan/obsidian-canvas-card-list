@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { buildSync } from "esbuild";
+import { CanvasState } from "../src/canvas-controller";
+import { historyPath, parseHistory } from "../src/history";
+
+class Element {
+  children: Element[] = [];
+  style: { whiteSpace?: string } = {};
+
+  constructor(readonly tag = "div", readonly text?: string) {}
+
+  empty(): void {
+    this.children = [];
+  }
+
+  createEl(tag: string, options?: { text?: string }): Element {
+    const element = new Element(tag, options?.text);
+    this.children.push(element);
+    return element;
+  }
+}
+
+class File {
+  path: string;
+  name = "";
+  extension = "";
+
+  constructor(path: string) {
+    this.path = path;
+    this.move(path);
+  }
+
+  move(path: string): void {
+    this.path = path;
+    this.name = path.slice(path.lastIndexOf("/") + 1);
+    this.extension = path.slice(path.lastIndexOf(".") + 1);
+  }
+}
+
+class FileView {
+  constructor(private readonly type: string, readonly file: File | null) {}
+  getViewType(): string { return this.type; }
+}
+
+class ItemView {
+  contentEl = new Element();
+  getViewType(): string { return ""; }
+  render(_state: CanvasState): void { throw new Error("View not implemented"); }
+}
+
+interface Leaf {
+  view: ItemView | FileView;
+}
+
+class Vault {
+  files = new Map<string, File>();
+  contents = new Map<string, string>();
+  handlers = new Map<string, Array<(file: File, oldPath: string) => void>>();
+
+  on(event: string, handler: (file: File, oldPath: string) => void): void {
+    const handlers = this.handlers.get(event) ?? [];
+    handlers.push(handler);
+    this.handlers.set(event, handlers);
+  }
+
+  emit(event: string, file: File, oldPath = ""): void {
+    for (const handler of this.handlers.get(event) ?? []) handler(file, oldPath);
+  }
+
+  getAbstractFileByPath(path: string): File | null {
+    return this.files.get(path) ?? null;
+  }
+
+  getFiles(): File[] { return [...this.files.values()]; }
+
+  async read(file: File): Promise<string> {
+    const content = this.contents.get(file.path);
+    if (content === undefined) throw new Error("File not found");
+    return content;
+  }
+
+  async cachedRead(file: File): Promise<string> { return this.read(file); }
+
+  async create(path: string, content: string): Promise<File> {
+    if (this.files.has(path)) throw new Error("File already exists");
+    const file = new File(path);
+    this.files.set(path, file);
+    this.contents.set(path, content);
+    this.emit("create", file);
+    return file;
+  }
+
+  async process(file: File, transform: (content: string) => string): Promise<string> {
+    const content = transform(await this.read(file));
+    this.contents.set(file.path, content);
+    this.emit("modify", file);
+    return content;
+  }
+
+  async rename(file: File, path: string): Promise<void> {
+    if (this.files.has(path)) throw new Error("File already exists");
+    const oldPath = file.path;
+    const content = await this.read(file);
+    this.files.delete(oldPath);
+    this.contents.delete(oldPath);
+    file.move(path);
+    this.files.set(path, file);
+    this.contents.set(path, content);
+    this.emit("rename", file, oldPath);
+  }
+}
+
+class Workspace {
+  leaves: Leaf[] = [];
+  active: FileView | null = null;
+  ready: () => void = () => {};
+  handlers = new Map<string, (leaf?: Leaf) => void>();
+
+  on(event: string, handler: (leaf?: Leaf) => void): void { this.handlers.set(event, handler); }
+  onLayoutReady(callback: () => void): void { this.ready = callback; }
+  getActiveViewOfType(): FileView | null { return this.active; }
+  getLeavesOfType(type: string): Leaf[] {
+    return this.leaves.filter((leaf) => leaf.view.getViewType() === type);
+  }
+}
+
+interface App {
+  vault: Vault;
+  workspace: Workspace;
+  errors: unknown[];
+}
+
+class Plugin {
+  factory?: (leaf: Leaf) => ItemView;
+  constructor(readonly app: App) {}
+  registerView(_type: string, factory: (leaf: Leaf) => ItemView): void { this.factory = factory; }
+  registerEvent(): void {}
+  addCommand(): void {}
+}
+
+interface BuiltPlugin extends Plugin {
+  controller: { state: CanvasState };
+  onload(): void;
+  onunload(): void;
+}
+
+const bundle = buildSync({
+  entryPoints: ["src/main.ts"], bundle: true, platform: "node",
+  format: "cjs", external: ["obsidian"], write: false
+}).outputFiles[0].text;
+
+function startPlugin(app: App): { plugin: BuiltPlugin; view: ItemView } {
+  const module: { exports: { default?: new (app: App) => BuiltPlugin } } = { exports: {} };
+  runInNewContext(bundle, {
+    module, exports: module.exports,
+    console: { error: (...args: unknown[]) => app.errors.push(args) },
+    require: (name: string) => {
+      assert.equal(name, "obsidian");
+      return {
+        Plugin, FileView, ItemView, TFile: File,
+        Notice: class { constructor(message: string) { app.errors.push(message); } }
+      };
+    }
+  });
+  assert.ok(module.exports.default);
+  const plugin = new module.exports.default(app);
+  plugin.onload();
+  assert.ok(plugin.factory);
+  const leaf = { view: new ItemView() };
+  const view = plugin.factory(leaf);
+  leaf.view = view;
+  app.workspace.leaves.push(leaf);
+  app.workspace.ready();
+  return { plugin, view };
+}
+
+async function settle(): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+function numberedCanvas(): string {
+  return JSON.stringify({ nodes: [
+    { id: "a", type: "text", text: "1️⃣ First\nFull <b>text</b>", x: 0, y: 0 },
+    { id: "b", type: "text", text: "2️⃣ Second", x: 0, y: 1 }
+  ] });
+}
+
+function flatten(element: Element): Element[] {
+  return [element, ...element.children.flatMap(flatten)];
+}
+
+async function readHistory(vault: Vault, canvasPath: string): Promise<string> {
+  const file = vault.files.get(historyPath(canvasPath));
+  assert.ok(file);
+  return vault.read(file);
+}
+
+test("sidebar renders plain rows and deleted cards with full text, including an empty current list", async () => {
+  const vault = new Vault();
+  const file = await vault.create("Test.canvas", numberedCanvas());
+  const workspace = new Workspace();
+  workspace.active = new FileView("canvas", file);
+  workspace.leaves.push({ view: workspace.active });
+  const app = { vault, workspace, errors: [] };
+  const { plugin, view } = startPlugin(app);
+  await settle();
+  assert.equal(plugin.controller.state.kind, "ready");
+  const currentRows = view.contentEl.children.filter((element) =>
+    element.tag === "div" && element.text?.startsWith("1️⃣"));
+  assert.equal(currentRows.length, 1);
+  vault.contents.set(file.path, '{"nodes":[]}');
+  vault.emit("modify", file);
+  await settle();
+  const elements = flatten(view.contentEl);
+  const empty = elements.findIndex((element) => element.text === "No numbered text cards found.");
+  const deleted = elements.findIndex((element) => element.tag === "h5" && element.text === "Deleted cards");
+  assert.ok(empty >= 0 && deleted > empty);
+  assert.equal(elements.filter((element) => element.tag === "details").length, 2);
+  assert.deepEqual(elements.filter((element) => element.tag === "summary").map((element) =>
+    element.text), ["1️⃣ First", "2️⃣ Second"]);
+  const fullText = elements.find((element) => element.text === "1️⃣ First\nFull <b>text</b>");
+  assert.ok(fullText);
+  assert.equal(fullText.style.whiteSpace, "pre-wrap");
+  assert.equal(elements.some((element) => element.tag === "ul" || element.tag === "li"), false);
+  assert.deepEqual(app.errors, []);
+});
+
+test("plugin tracks background changes, undo, rename and offline deletion after restart", async () => {
+  const vault = new Vault();
+  const file = await vault.create("Test.canvas", numberedCanvas());
+  const workspace = new Workspace();
+  workspace.active = new FileView("canvas", file);
+  workspace.leaves.push({ view: workspace.active });
+  const app = { vault, workspace, errors: [] };
+  const { plugin } = startPlugin(app);
+  await settle();
+
+  workspace.active = new FileView("markdown", null);
+  workspace.handlers.get("active-leaf-change")?.({ view: workspace.active });
+  assert.equal(plugin.controller.state.kind, "no-canvas");
+  vault.contents.set(file.path, "{}");
+  vault.emit("modify", file);
+  await settle();
+  let note = await readHistory(vault, file.path);
+  assert.equal(parseHistory(note).cards.filter((card) => card.deletedAt !== null).length, 2);
+
+  vault.contents.set(file.path, numberedCanvas());
+  vault.emit("modify", file);
+  await settle();
+  note = await readHistory(vault, file.path);
+  assert.ok(parseHistory(note).cards.every((card) => card.deletedAt === null &&
+    card.deletions[0].restoredAt !== null));
+
+  await vault.rename(file, "Renamed.canvas");
+  await settle();
+  assert.equal(vault.files.has(historyPath("Test.canvas")), false);
+  note = await readHistory(vault, file.path);
+  assert.equal(parseHistory(note).canvasPath, "Renamed.canvas");
+  plugin.onunload();
+  vault.handlers.clear();
+
+  vault.contents.set(file.path, "{}");
+  const restartedApp = { vault, workspace: new Workspace(), errors: [] };
+  startPlugin(restartedApp);
+  await settle();
+  note = await readHistory(vault, file.path);
+  assert.ok(parseHistory(note).cards.every((card) => card.deletedAt !== null &&
+    card.deletions.length === 2));
+  assert.deepEqual(app.errors, []);
+  assert.deepEqual(restartedApp.errors, []);
+});

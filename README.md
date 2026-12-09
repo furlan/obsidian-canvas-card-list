@@ -8,6 +8,16 @@ Open a Canvas, then run **Canvas Card List: Open Canvas Card List** from the com
 
 Items appear as plain text rows without bullet points, sorted by emoji number, then top-to-bottom and left-to-right. The panel retains the last active Canvas while it has focus, and clears when another non-Canvas view is selected or the Canvas is closed. It updates after changes are saved; unsaved edits may not appear immediately.
 
+## Card history
+
+Opening a Canvas starts tracking its numbered cards. The plugin creates a companion Markdown note beside it: `Test.canvas` gets `Test.canvas-history.md`. The note contains full card text, node IDs, original and last emoji numbers, first/last observation timestamps, and deletion/restoration events. It is readable and searchable without the plugin. The Canvas JSON is never changed.
+
+A **Deleted cards** subsection appears below the current cards, newest deletion first. Expand a deleted card to see its full text and detection timestamp. Removing a number prefix does not count as deletion: a previously numbered card stays tracked until its node ID disappears. Undoing deletion restores the card to the present history and retains its deletion/restoration events. Different cards with the same number are tracked separately.
+
+Tracking continues on saved changes after switching away from a Canvas. On startup, existing companion notes resume tracking, including detecting changes made while the plugin was disabled. Renaming or moving a Canvas also moves its history note and updates its link; folder moves are supported. Deleting an entire Canvas keeps its note and archives its tracked cards.
+
+History notes are plugin-managed: do not edit or rename them independently. An existing unrelated note, invalid history metadata, invalid Canvas data, or a rename collision produces an error rather than overwriting history. Keep these notes in vault sync and backups. Only the last observed full text is retained, not every edit; first/last seen and deletion times reflect observations. Cards deleted before tracking began, and changes never observed before deletion, cannot be recovered.
+
 ## Build and install
 
 See [build and installation instructions](BUILD.md).

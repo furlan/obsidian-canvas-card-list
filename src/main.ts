@@ -1,5 +1,6 @@
 import { FileView, ItemView, Notice, Plugin, TFile, WorkspaceLeaf } from "obsidian";
 import { CanvasController, CanvasState } from "./canvas-controller";
+import { HistoryTracker, canvasPathFromHistory, historyPath } from "./history";
 
 const VIEW_TYPE = "canvas-worktree-list";
 
@@ -38,24 +39,72 @@ class CanvasListView extends ItemView {
     if (state.kind === "loading") {
       container.createEl("p", { text: "Loading Canvas…" });
     } else if (state.kind === "error") {
-      container.createEl("p", { text: `Could not read Canvas: ${state.message}` });
-    } else if (state.entries.length === 0) {
-      container.createEl("p", { text: "No numbered text cards found." });
+      container.createEl("p", { text: `Could not load Canvas or history: ${state.message}` });
     } else {
+      if (state.entries.length === 0) {
+        container.createEl("p", { text: "No numbered text cards found." });
+      }
       for (const entry of state.entries) {
         container.createEl("div", { text: entry.line });
+      }
+      container.createEl("h5", { text: "Deleted cards" });
+      if (state.deleted.length === 0) {
+        container.createEl("p", { text: "No deleted numbered cards." });
+      }
+      for (const card of state.deleted) {
+        const details = container.createEl("details");
+        details.createEl("summary", { text: card.line });
+        details.createEl("p", { text: `Deletion detected: ${card.deletedAt}` });
+        const text = details.createEl("div", { text: card.text });
+        text.style.whiteSpace = "pre-wrap";
       }
     }
   }
 }
 
 export default class CanvasWorktreePlugin extends Plugin {
+  private history!: HistoryTracker;
   controller = new CanvasController<TFile>(
     (file) => this.app.vault.cachedRead(file),
-    (state) => this.renderViews(state)
+    (state) => {
+      this.renderViews(state);
+      if (state.kind === "error") this.reportHistoryError(state.file.path, state.message);
+    },
+    (file) => this.history.refresh(file.path)
   );
 
   onload(): void {
+    this.history = new HistoryTracker({
+      readCanvas: async (path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (!(file instanceof TFile)) throw new Error(`Canvas not found: ${path}`);
+        return this.app.vault.read(file);
+      },
+      readNote: async (path) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file === null) return null;
+        if (!(file instanceof TFile)) throw new Error(`History path is not a file: ${path}`);
+        return this.app.vault.read(file);
+      },
+      updateNote: async (path, transform) => {
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file === null) {
+          const content = transform(null);
+          await this.app.vault.create(path, content);
+          return content;
+        }
+        if (!(file instanceof TFile)) throw new Error(`History path is not a file: ${path}`);
+        return this.app.vault.process(file, transform);
+      },
+      renameNote: async (oldPath, newPath) => {
+        if (this.app.vault.getAbstractFileByPath(newPath) !== null) {
+          throw new Error(`History destination already exists: ${newPath}`);
+        }
+        const file = this.app.vault.getAbstractFileByPath(oldPath);
+        if (!(file instanceof TFile)) throw new Error(`History note not found: ${oldPath}`);
+        await this.app.vault.rename(file, newPath);
+      }
+    });
     this.registerView(VIEW_TYPE, (leaf) => new CanvasListView(leaf, this));
     this.addCommand({
       id: "open-canvas-worktree-list",
@@ -85,21 +134,54 @@ export default class CanvasWorktreePlugin extends Plugin {
       }
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file === this.controller.getFile()) void this.controller.refresh();
+      if (file instanceof TFile && file.extension === "canvas" && this.isTracked(file.path)) {
+        void this.refreshTracked(file);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("create", (file) => {
+      if (file instanceof TFile && file.extension === "canvas" && this.isTracked(file.path)) {
+        void this.refreshTracked(file);
+      }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      if (file instanceof TFile && (file === this.controller.getFile() ||
-          oldPath === this.controller.getFile()?.path)) {
-        this.controller.setFile(file);
+      if (file instanceof TFile) {
+        if (file.extension === "canvas" &&
+            (file === this.controller.getFile() || this.isTracked(oldPath) ||
+              this.isTracked(file.path))) {
+          void this.relocateHistory(file, oldPath);
+        }
+      } else {
+        for (const canvas of this.app.vault.getFiles()) {
+          if (canvas.extension !== "canvas" || !canvas.path.startsWith(`${file.path}/`)) continue;
+          const previous = oldPath + canvas.path.slice(file.path.length);
+          if (this.isTracked(previous) || this.isTracked(canvas.path)) {
+            void this.relocateHistory(canvas, previous);
+          }
+        }
       }
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
       if (file === this.controller.getFile()) this.controller.setFile(null);
+      if (file instanceof TFile && file.extension === "canvas" && this.isTracked(file.path)) {
+        void this.history.deleteCanvas(file.path).catch((error: unknown) =>
+          this.reportHistoryError(file.path, error));
+      }
     }));
 
     this.app.workspace.onLayoutReady(() => {
       const view = this.app.workspace.getActiveViewOfType(FileView);
       if (view?.getViewType() === "canvas" && view.file) this.controller.setFile(view.file);
+      for (const note of this.app.vault.getFiles()) {
+        const path = canvasPathFromHistory(note.path);
+        if (path === null) continue;
+        const file = this.app.vault.getAbstractFileByPath(path);
+        if (file instanceof TFile) {
+          if (file !== this.controller.getFile()) void this.refreshTracked(file);
+        } else if (file === null) {
+          void this.history.deleteCanvas(path).catch((error: unknown) =>
+            this.reportHistoryError(path, error));
+        }
+      }
     });
   }
 
@@ -111,6 +193,37 @@ export default class CanvasWorktreePlugin extends Plugin {
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof CanvasListView) leaf.view.render(state);
     }
+  }
+
+  private isTracked(path: string): boolean {
+    return this.history.isTracked(path) ||
+      this.app.vault.getAbstractFileByPath(historyPath(path)) !== null;
+  }
+
+  private async refreshTracked(file: TFile): Promise<void> {
+    if (file === this.controller.getFile()) {
+      await this.controller.refresh();
+    } else {
+      try {
+        await this.history.refresh(file.path);
+      } catch (error: unknown) {
+        this.reportHistoryError(file.path, error);
+      }
+    }
+  }
+
+  private async relocateHistory(file: TFile, oldPath: string): Promise<void> {
+    try {
+      await this.history.relocate(oldPath, file.path);
+      await this.refreshTracked(file);
+    } catch (error: unknown) {
+      this.reportHistoryError(file.path, error);
+    }
+  }
+
+  private reportHistoryError(path: string, error: unknown): void {
+    console.error(`Could not track Canvas card history for ${path}:`, error);
+    new Notice(`Could not track Canvas card history for ${path}. See the console for details.`);
   }
 
   private async openView(): Promise<void> {

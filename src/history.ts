@@ -1,4 +1,4 @@
-import { CanvasEntry, CanvasSnapshot, isRecord, parseCanvas } from "./canvas";
+import { CanvasCard, CanvasEntry, CanvasSnapshot, isRecord, parseCanvas } from "./canvas";
 
 const HISTORY_SUFFIX = "-history.md";
 const MARKER = "<!-- canvas-card-history:v1\n";
@@ -35,6 +35,7 @@ export interface HistoryStorage {
 
 export interface TrackedCanvas {
   entries: CanvasEntry[];
+  cards: CanvasCard[];
   deleted: HistoryCard[];
 }
 
@@ -203,7 +204,7 @@ export class HistoryTracker {
 
   deleteCanvas(path: string): Promise<void> {
     return this.enqueue(async () => {
-      await this.saveSnapshot(path, { entries: [], nodes: new Map() });
+      await this.saveSnapshot(path, { entries: [], cards: [], nodes: new Map() });
     });
   }
 
@@ -243,7 +244,7 @@ export class HistoryTracker {
       if (history.canvasPath !== path) throw new Error("History belongs to another Canvas.");
       return renderHistory(reconcileHistory(history, snapshot, timestamp));
     });
-    return { entries: snapshot.entries, deleted: deletedCards(parseHistory(content)) };
+    return { entries: snapshot.entries, cards: snapshot.cards, deleted: deletedCards(parseHistory(content)) };
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

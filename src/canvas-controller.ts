@@ -1,4 +1,4 @@
-import { CanvasEntry, extractEntries } from "./canvas";
+import { CanvasCard, CanvasEntry, parseCanvas } from "./canvas";
 import { HistoryCard, TrackedCanvas } from "./history";
 
 export interface CanvasFile {
@@ -9,7 +9,7 @@ export interface CanvasFile {
 export type CanvasState =
   | { kind: "no-canvas" }
   | { kind: "loading"; file: CanvasFile }
-  | { kind: "ready"; file: CanvasFile; entries: CanvasEntry[]; deleted: HistoryCard[] }
+  | { kind: "ready"; file: CanvasFile; entries: CanvasEntry[]; cards: CanvasCard[]; deleted: HistoryCard[] }
   | { kind: "error"; file: CanvasFile; message: string };
 
 export class CanvasController<T extends CanvasFile> {
@@ -43,12 +43,13 @@ export class CanvasController<T extends CanvasFile> {
     const generation = ++this.generation;
     this.publish({ kind: "loading", file });
     let entries: CanvasEntry[];
+    let cards: CanvasCard[];
     let deleted: HistoryCard[] = [];
     try {
       if (this.loadHistory) {
-        ({ entries, deleted } = await this.loadHistory(file));
+        ({ entries, cards, deleted } = await this.loadHistory(file));
       } else {
-        entries = extractEntries(await this.read(file));
+        ({ entries, cards } = parseCanvas(await this.read(file)));
       }
     } catch (error: unknown) {
       if (generation === this.generation) {
@@ -58,7 +59,7 @@ export class CanvasController<T extends CanvasFile> {
       return;
     }
     if (generation === this.generation) {
-      this.publish({ kind: "ready", file, entries, deleted });
+      this.publish({ kind: "ready", file, entries, cards, deleted });
     }
   }
 

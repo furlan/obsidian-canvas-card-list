@@ -53,7 +53,7 @@ class CanvasListView extends ItemView {
     container.createEl("h4", { text: "Canvas Card List" });
 
     if (state.kind === "no-canvas") {
-      container.createEl("p", { text: "Open a Canvas to list its numbered text cards." });
+      container.createEl("p", { text: "Open a Canvas to list its cards." });
       return;
     }
 
@@ -68,6 +68,14 @@ class CanvasListView extends ItemView {
       }
       for (const entry of state.entries) {
         container.createEl("div", { text: entry.line });
+      }
+      const allCards = container.createEl("section");
+      allCards.createEl("h5", { text: "All cards" });
+      if (state.cards.length === 0) {
+        allCards.createEl("p", { text: "No cards found." });
+      }
+      for (const card of state.cards) {
+        allCards.createEl("div", { text: card.line });
       }
       container.createEl("h5", { text: "Deleted cards" });
       if (state.deleted.length === 0) {

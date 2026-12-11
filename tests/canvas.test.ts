@@ -31,7 +31,27 @@ test("handles empty canvases and reports invalid data", () => {
   assert.throws(() => extractEntries('{"nodes":{}}'), /nodes must be an array/);
   assert.throws(() => extractEntries('{"nodes":[{"id":"a","type":"text","text":"1️⃣ Missing position"}]}'), /position/);
   assert.throws(() => parseCanvas('{"nodes":[{"type":"text","text":"1️⃣ Missing ID","x":0,"y":0}]}'), /IDs/);
-  assert.throws(() => parseCanvas('{"nodes":[{"id":"a","type":"group"},{"id":"a","type":"group"}]}'), /IDs/);
+  assert.throws(() => parseCanvas('{"nodes":[{"id":"a","type":"group","x":0,"y":0},{"id":"a","type":"group","x":0,"y":0}]}'), /IDs/);
+});
+
+test("lists every card type bottom-to-top with left-to-right ties and untitled labels", () => {
+  const snapshot = parseCanvas(JSON.stringify({ nodes: [
+    { id: "numbered", type: "text", text: "1️⃣ Top\nBody", x: 0, y: -100 },
+    { id: "file", type: "file", file: "Folder/Note.md", x: 20, y: 200 },
+    { id: "plain", type: "text", text: "<b>Bottom</b>\r\nBody", x: 0, y: 300 },
+    { id: "link", type: "link", url: "https://example.com", x: 10, y: 200 },
+    { id: "group", type: "group", label: "Group", x: 0, y: 100 },
+    { id: "empty", type: "text", text: "", x: 0, y: 0 },
+    { id: "unlabeled", type: "group", x: 10, y: 0 }
+  ] }));
+  assert.deepEqual(snapshot.cards.map((card) => card.line), [
+    "<b>Bottom</b>", "https://example.com", "Folder/Note.md", "Group",
+    "Untitled text card", "Untitled group", "1️⃣ Top"
+  ]);
+  assert.deepEqual(snapshot.entries.map((entry) => entry.id), ["numbered"]);
+  assert.deepEqual(parseCanvas("{}").cards, []);
+  assert.throws(() => parseCanvas('{"nodes":[{"id":"a","type":"file","file":"Note.md"}]}'), /position/);
+  assert.throws(() => parseCanvas('{"nodes":[{"id":"a","type":"link","x":0,"y":0}]}'), /URL/);
 });
 
 test("refreshes the selected file and rejects stale reads after switching or clearing", async () => {
@@ -54,6 +74,7 @@ test("refreshes the selected file and rejects stale reads after switching or cle
   if (controller.state.kind === "ready") {
     assert.equal(controller.state.file.path, second.path);
     assert.equal(controller.state.entries[0].line, "2️⃣ New");
+    assert.deepEqual(controller.state.cards.map((card) => card.line), ["2️⃣ New"]);
   }
   const refresh = controller.refresh();
   controller.setFile(null);
@@ -175,7 +196,7 @@ test("history tracks IDs, full text, prefix removal, renumbering, deletion and u
 test("history remains present when a tracked ID becomes a non-text node", () => {
   const history = reconcileHistory(emptyHistory(), parseCanvas(canvas(["a", "0️⃣ Card"])), firstSeen);
   const updated = reconcileHistory(history,
-    parseCanvas('{"nodes":[{"id":"a","type":"file","file":"Note.md"}]}'), later);
+    parseCanvas('{"nodes":[{"id":"a","type":"file","file":"Note.md","x":0,"y":0}]}'), later);
   assert.equal(updated.cards[0].deletedAt, null);
   assert.equal(updated.cards[0].text, "0️⃣ Card");
 });
@@ -305,7 +326,7 @@ test("controller exposes deleted history and surfaces persistence errors without
   const controller = new CanvasController(async () => "{}",
     (state) => states.push(state), async () => {
       if (fail) throw new Error("History write failed");
-      return { entries: [], deleted: [{ ...card, deletedAt: later }] };
+      return { entries: [], cards: [], deleted: [{ ...card, deletedAt: later }] };
     });
   controller.setFile({ path: "Test.canvas", name: "Test.canvas" });
   await controller.refresh();

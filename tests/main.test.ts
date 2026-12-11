@@ -275,7 +275,7 @@ test("deleted card hover shows only relative dates at unit boundaries", () => {
   ];
   for (const [age, expected] of cases) {
     view.render({
-      kind: "ready", file: { path: "Test.canvas", name: "Test.canvas" }, entries: [],
+      kind: "ready", file: { path: "Test.canvas", name: "Test.canvas" }, entries: [], cards: [],
       deleted: [{ ...card, deletedAt: new Date(now - age).toISOString() }]
     });
     const rows = flatten(view.contentEl).filter((element) => element.tooltip !== undefined);
@@ -283,6 +283,46 @@ test("deleted card hover shows only relative dates at unit boundaries", () => {
     assert.equal(rows[0].tooltip, expected);
     assert.equal(rows[0].text, "4️⃣ Card name");
   }
+});
+
+test("sidebar lists all cards below numbered cards and updates their bottom-first order", async () => {
+  const vault = new Vault();
+  const top = { id: "top", type: "text", text: "1️⃣ Top\nFull text", x: 0, y: -100 };
+  const bottom = { id: "bottom", type: "text", text: "Plain <b>bottom</b>\nBody", x: 0, y: 100 };
+  const file = await vault.create("Test.canvas", JSON.stringify({ nodes: [
+    top, bottom,
+    { id: "file", type: "file", file: "Note.md", x: 0, y: 0 }
+  ] }));
+  const workspace = new Workspace();
+  workspace.active = new FileView("canvas", file);
+  workspace.leaves.push({ view: workspace.active });
+  const app = { vault, workspace, errors: [] };
+  const { view } = startPlugin(app);
+  await settle();
+  const section = view.contentEl.children.find((element) => element.tag === "section");
+  assert.ok(section);
+  assert.equal(section.children[0].text, "All cards");
+  assert.deepEqual(section.children.slice(1).map((element) => element.text),
+    ["Plain <b>bottom</b>", "Note.md", "1️⃣ Top"]);
+  const index = view.contentEl.children.indexOf(section);
+  assert.equal(view.contentEl.children[index - 1].text, "1️⃣ Top");
+  assert.equal(view.contentEl.children[index + 1].text, "Deleted cards");
+
+  vault.contents.set(file.path, JSON.stringify({ nodes: [
+    { ...top, y: 200 }, bottom
+  ] }));
+  vault.emit("modify", file);
+  await settle();
+  const updated = view.contentEl.children.find((element) => element.tag === "section");
+  assert.deepEqual(updated?.children.slice(1).map((element) => element.text),
+    ["1️⃣ Top", "Plain <b>bottom</b>"]);
+
+  vault.contents.set(file.path, '{"nodes":[]}');
+  vault.emit("modify", file);
+  await settle();
+  const empty = view.contentEl.children.find((element) => element.tag === "section");
+  assert.equal(empty?.children[1].text, "No cards found.");
+  assert.deepEqual(app.errors, []);
 });
 
 test("plugin tracks background changes, undo, rename and offline deletion after restart", async () => {

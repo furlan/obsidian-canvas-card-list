@@ -1,10 +1,13 @@
-export interface CanvasEntry {
+export interface CanvasCard {
   id: string;
-  text: string;
   line: string;
-  number: number;
   x: number;
   y: number;
+}
+
+export interface CanvasEntry extends CanvasCard {
+  text: string;
+  number: number;
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -13,6 +16,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export interface CanvasSnapshot {
   entries: CanvasEntry[];
+  cards: CanvasCard[];
   nodes: Map<string, { text?: string }>;
 }
 
@@ -23,6 +27,7 @@ export function parseCanvas(content: string): CanvasSnapshot {
   }
 
   const entries: CanvasEntry[] = [];
+  const cards: CanvasCard[] = [];
   const nodes: CanvasSnapshot["nodes"] = new Map();
   for (const node of canvas.nodes ?? []) {
     if (!isRecord(node)) {
@@ -32,15 +37,31 @@ export function parseCanvas(content: string): CanvasSnapshot {
       throw new Error("Invalid Canvas: node IDs must be nonempty and unique.");
     }
     nodes.set(node.id, {});
-    if (node.type !== "text") continue;
-    if (typeof node.text !== "string" ||
-        typeof node.x !== "number" || !Number.isFinite(node.x) ||
+    if (typeof node.x !== "number" || !Number.isFinite(node.x) ||
         typeof node.y !== "number" || !Number.isFinite(node.y)) {
+      throw new Error("Invalid Canvas: a node is missing position.");
+    }
+    let title: unknown;
+    switch (node.type) {
+      case "text": title = node.text; break;
+      case "file": title = node.file; break;
+      case "link": title = node.url; break;
+      case "group": title = node.label === undefined ? "Untitled group" : node.label; break;
+      default: throw new Error("Invalid Canvas: unsupported node type.");
+    }
+    if (typeof title !== "string") {
+      throw new Error("Invalid Canvas: a node is missing its text, file, URL or label.");
+    }
+    const line = title.split(/\r\n|\n|\r/, 1)[0];
+    cards.push({
+      id: node.id, line: line || `Untitled ${node.type} card`, x: node.x, y: node.y
+    });
+    if (node.type !== "text") continue;
+    if (typeof node.text !== "string") {
       throw new Error("Invalid Canvas: a text node is missing text or position.");
     }
     nodes.set(node.id, { text: node.text });
 
-    const line = node.text.split(/\r\n|\n|\r/, 1)[0];
     const match = /^(?:([0-9])\uFE0F?\u20E3|(🔟))/u.exec(line);
     if (match) {
       entries.push({
@@ -55,6 +76,7 @@ export function parseCanvas(content: string): CanvasSnapshot {
   }
   return {
     entries: entries.sort((a, b) => a.number - b.number || a.y - b.y || a.x - b.x),
+    cards: cards.sort((a, b) => b.y - a.y || a.x - b.x),
     nodes
   };
 }

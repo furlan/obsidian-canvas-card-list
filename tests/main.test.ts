@@ -13,12 +13,25 @@ class Element {
   };
   tooltip?: string;
   cls?: string;
+  attributes = new Map<string, string>();
+  handlers = new Map<string, () => void>();
 
   constructor(readonly tag = "div", readonly text?: string) {}
 
   empty(): void {
     this.children = [];
   }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+
+  addEventListener(event: string, handler: () => void): void {
+    this.handlers.set(event, handler);
+  }
+
+  click(): void { this.handlers.get("click")?.(); }
+  focus(): void {}
 
   createEl(tag: string, options?: { text?: string; cls?: string }): Element {
     const element = new Element(tag, options?.text);
@@ -223,7 +236,7 @@ test("sidebar groups deleted cards by number with disclosure arrows and keeps ca
   const { plugin, view } = startPlugin(app);
   await settle();
   assert.equal(plugin.controller.state.kind, "ready");
-  const currentRows = view.contentEl.children.filter((element) =>
+  const currentRows = flatten(view.contentEl).filter((element) =>
     element.tag === "div" && element.text?.startsWith("1"));
   assert.equal(currentRows.length, 2);
   assert.equal(flatten(view.contentEl).some((element) => element.tag === "details"), false);
@@ -290,7 +303,46 @@ test("deleted card hover shows only relative dates at unit boundaries", () => {
   }
 });
 
-test("sidebar lists all cards below numbered cards and updates their bottom-first order", async () => {
+test("deleted non-numbered cards appear in their own group in both list modes", async () => {
+  const vault = new Vault();
+  const file = await vault.create("Test.canvas", numberedCanvas([
+    { id: "plain-a", text: "Plain <b>card</b>\nBody" },
+    { id: "plain-b", text: "Other card" }
+  ]));
+  const workspace = new Workspace();
+  workspace.active = new FileView("canvas", file);
+  workspace.leaves.push({ view: workspace.active });
+  const app = { vault, workspace, errors: [] };
+  const { view } = startPlugin(app);
+  await settle();
+  vault.contents.set(file.path, "{}");
+  vault.emit("modify", file);
+  await settle();
+  const groups = () => view.contentEl.children.filter((element) => element.tag === "details");
+  assert.deepEqual(groups().map((group) => group.children[0].text),
+    ["1️⃣ (1)", "2️⃣ (1)", "Non-numbered (2)"]);
+  const nonNumbered = groups()[2];
+  assert.equal(nonNumbered.children[0].tag, "summary");
+  assert.deepEqual(nonNumbered.children.slice(1).map((element) => element.text),
+    ["Plain <b>card</b>", "Other card"]);
+  assert.ok(nonNumbered.children.slice(1).every((element) =>
+    element.cls === "canvas-card-list-card" && element.tooltip !== undefined && element.children.length === 0));
+  const toggle = flatten(view.contentEl).find((element) => element.tag === "button" && element.text === "All cards");
+  assert.ok(toggle);
+  toggle.click();
+  assert.equal(groups()[2].children[0].text, "Non-numbered (2)");
+  vault.contents.set(file.path, numberedCanvas([
+    { id: "plain-a", text: "Plain <b>card</b>\nBody" },
+    { id: "plain-b", text: "Other card" }
+  ]));
+  vault.emit("modify", file);
+  await settle();
+  assert.equal(groups().length, 0);
+  assert.ok(flatten(view.contentEl).some((element) => element.text === "No deleted cards."));
+  assert.deepEqual(app.errors, []);
+});
+
+test("sidebar toggles between numbered and all cards and keeps the selected list on refresh", async () => {
   const vault = new Vault();
   const top = { id: "top", type: "text", text: "1️⃣ Top\nFull text", x: 0, y: -100 };
   const bottom = { id: "bottom", type: "text", text: "Plain <b>bottom</b>\nBody", x: 0, y: 100 };
@@ -304,13 +356,30 @@ test("sidebar lists all cards below numbered cards and updates their bottom-firs
   const app = { vault, workspace, errors: [] };
   const { view } = startPlugin(app);
   await settle();
-  const section = view.contentEl.children.find((element) => element.tag === "section");
+  const select = (label: string) => {
+    const button = flatten(view.contentEl).find((element) => element.tag === "button" && element.text === label);
+    assert.ok(button);
+    button.click();
+  };
+  const list = () => {
+    const section = view.contentEl.children.find((element) => element.tag === "section");
+    assert.ok(section);
+    return section;
+  };
+  assert.deepEqual(list().children.map((element) => element.text), ["1️⃣ Top"]);
+  assert.deepEqual(flatten(view.contentEl).filter((element) => element.tag === "button")
+    .map((button) => [button.text, button.attributes.get("aria-pressed")]),
+  [["Numbered cards", "true"], ["All cards", "false"]]);
+  select("All cards");
+  const section = list();
   assert.ok(section);
-  assert.equal(section.children[0].text, "All cards");
-  assert.deepEqual(section.children.slice(1).map((element) => element.text),
+  assert.equal(section.attributes.get("aria-label"), "All cards");
+  assert.deepEqual(section.children.map((element) => element.text),
     ["Plain <b>bottom</b>", "Note.md", "1️⃣ Top"]);
+  assert.equal(flatten(view.contentEl).filter((element) => element.text === "1️⃣ Top").length, 1);
+  assert.deepEqual(flatten(view.contentEl).filter((element) => element.tag === "button")
+    .map((button) => button.attributes.get("aria-pressed")), ["false", "true"]);
   const index = view.contentEl.children.indexOf(section);
-  assert.equal(view.contentEl.children[index - 1].text, "1️⃣ Top");
   assert.equal(view.contentEl.children[index + 1].text, "Deleted cards");
 
   vault.contents.set(file.path, JSON.stringify({ nodes: [
@@ -318,15 +387,20 @@ test("sidebar lists all cards below numbered cards and updates their bottom-firs
   ] }));
   vault.emit("modify", file);
   await settle();
-  const updated = view.contentEl.children.find((element) => element.tag === "section");
-  assert.deepEqual(updated?.children.slice(1).map((element) => element.text),
+  assert.deepEqual(list().children.map((element) => element.text),
     ["1️⃣ Top", "Plain <b>bottom</b>"]);
+  select("Numbered cards");
+  assert.deepEqual(list().children.map((element) => element.text), ["1️⃣ Top"]);
+  select("All cards");
 
   vault.contents.set(file.path, '{"nodes":[]}');
   vault.emit("modify", file);
   await settle();
-  const empty = view.contentEl.children.find((element) => element.tag === "section");
-  assert.equal(empty?.children[1].text, "No cards found.");
+  assert.equal(list().children[0].text, "No cards found.");
+  assert.equal(flatten(view.contentEl).filter((element) => element.tooltip !== undefined).length, 3);
+  select("Numbered cards");
+  assert.equal(list().children[0].text, "No numbered text cards found.");
+  assert.equal(flatten(view.contentEl).filter((element) => element.tooltip !== undefined).length, 3);
   assert.deepEqual(app.errors, []);
 });
 
@@ -347,7 +421,7 @@ test("sidebar renders plain-text card boxes with current colors and preserves de
   const { view } = startPlugin(app);
   await settle();
   const boxes = () => flatten(view.contentEl).filter((element) => element.cls === "canvas-card-list-card");
-  assert.equal(boxes().length, 15);
+  assert.equal(boxes().length, 7);
   const colors = boxes().slice(0, 7).map((element) => element.properties.get("--canvas-card-list-color"));
   assert.deepEqual(colors, [
     ...["red", "orange", "yellow", "green", "cyan", "purple"].map((color, index) =>
@@ -356,7 +430,15 @@ test("sidebar renders plain-text card boxes with current colors and preserves de
   ]);
   assert.equal(boxes()[0].text, "1️⃣ **1** <b>literal</b>");
   assert.ok(boxes().every((element) => element.children.length === 0));
+  const allButton = flatten(view.contentEl).find((element) => element.tag === "button" && element.text === "All cards");
+  assert.ok(allButton);
+  allButton.click();
+  assert.equal(boxes().length, 8);
   assert.equal(boxes().find((element) => element.text === "Folder/Note.md")?.properties.size, 0);
+  const numberedButton = flatten(view.contentEl).find((element) => element.tag === "button" &&
+    element.text === "Numbered cards");
+  assert.ok(numberedButton);
+  numberedButton.click();
 
   vault.contents.set(file.path, JSON.stringify({ nodes: [
     { ...nodes[0], color: "#abcdef" },
@@ -366,7 +448,7 @@ test("sidebar renders plain-text card boxes with current colors and preserves de
   await settle();
   assert.equal(boxes()[0].properties.get("--canvas-card-list-color"), "#abcdef");
   assert.equal(boxes()[1].properties.size, 0);
-  assert.equal(boxes().filter((element) => element.tooltip !== undefined).length, 5);
+  assert.equal(boxes().filter((element) => element.tooltip !== undefined).length, 6);
   const deletedCustom = boxes().find((element) => element.tooltip !== undefined &&
     element.text?.includes("#12aBcF"));
   assert.equal(deletedCustom?.properties.get("--canvas-card-list-color"), "#12aBcF");

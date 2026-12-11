@@ -1,3 +1,22 @@
+.canvas-card-list-toggle {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.canvas-card-list-toggle button {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: 8px;
+  white-space: normal;
+}
+
+.canvas-card-list-toggle button[aria-pressed="true"] {
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
 .canvas-card-list-card {
   box-sizing: border-box;
   margin: 8px 0;

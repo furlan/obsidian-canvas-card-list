@@ -40,6 +40,8 @@ function relativeDeletionTime(timestamp: string | null): string {
 }
 
 class CanvasListView extends ItemView {
+  private cardFilter: "numbered" | "all" = "numbered";
+
   constructor(leaf: WorkspaceLeaf, private readonly plugin: CanvasWorktreePlugin) {
     super(leaf);
   }
@@ -60,10 +62,26 @@ class CanvasListView extends ItemView {
     this.render(this.plugin.controller.state);
   }
 
-  render(state: CanvasState): void {
+  render(state: CanvasState, focusToggle = false): void {
     const container = this.contentEl;
     container.empty();
     container.createEl("h4", { text: "Canvas Card List" });
+    const toggle = container.createEl("div", { cls: "canvas-card-list-toggle" });
+    toggle.setAttribute("role", "group");
+    toggle.setAttribute("aria-label", "Cards shown");
+    for (const filter of ["numbered", "all"] as const) {
+      const selected = this.cardFilter === filter;
+      const button = toggle.createEl("button", {
+        text: filter === "numbered" ? "Numbered cards" : "All cards"
+      });
+      button.setAttribute("type", "button");
+      button.setAttribute("aria-pressed", String(selected));
+      button.addEventListener("click", () => {
+        this.cardFilter = filter;
+        this.render(this.plugin.controller.state, true);
+      });
+      if (focusToggle && selected) button.focus();
+    }
 
     if (state.kind === "no-canvas") {
       container.createEl("p", { text: "Open a Canvas to list its cards." });
@@ -76,33 +94,30 @@ class CanvasListView extends ItemView {
     } else if (state.kind === "error") {
       container.createEl("p", { text: `Could not load Canvas or history: ${state.message}` });
     } else {
-      if (state.entries.length === 0) {
-        container.createEl("p", { text: "No numbered text cards found." });
+      const list = container.createEl("section");
+      list.setAttribute("aria-label", this.cardFilter === "numbered" ? "Numbered cards" : "All cards");
+      const cards = this.cardFilter === "numbered" ? state.entries : state.cards;
+      if (cards.length === 0) {
+        list.createEl("p", {
+          text: this.cardFilter === "numbered" ? "No numbered text cards found." : "No cards found."
+        });
       }
-      for (const entry of state.entries) {
-        renderCard(container, entry);
-      }
-      const allCards = container.createEl("section");
-      allCards.createEl("h5", { text: "All cards" });
-      if (state.cards.length === 0) {
-        allCards.createEl("p", { text: "No cards found." });
-      }
-      for (const card of state.cards) {
-        renderCard(allCards, card);
+      for (const card of cards) {
+        renderCard(list, card);
       }
       container.createEl("h5", { text: "Deleted cards" });
       if (state.deleted.length === 0) {
-        container.createEl("p", { text: "No deleted numbered cards." });
+        container.createEl("p", { text: "No deleted cards." });
       }
-      const groups = new Map<number, HistoryCard[]>();
+      const groups = new Map<number | null, HistoryCard[]>();
       for (const card of state.deleted) {
         const cards = groups.get(card.number) ?? [];
         cards.push(card);
         groups.set(card.number, cards);
       }
-      for (const [number, cards] of Array.from(groups).sort(([a], [b]) => a - b)) {
+      for (const [number, cards] of Array.from(groups).sort(([a], [b]) => (a ?? 11) - (b ?? 11))) {
         const group = container.createEl("details");
-        const emoji = number === 10 ? "🔟" : `${number}\uFE0F\u20E3`;
+        const emoji = number === null ? "Non-numbered" : number === 10 ? "🔟" : `${number}\uFE0F\u20E3`;
         group.createEl("summary", { text: `${emoji} (${cards.length})` });
         for (const card of cards) {
           const row = renderCard(group, card);

@@ -216,6 +216,60 @@ test("history remains present when a tracked ID becomes a non-text node", () => 
   assert.equal(updated.cards[0].text, "0️⃣ Card");
 });
 
+test("non-numbered history tracks all card types through edits, offline deletion and undo", async () => {
+  const storage = new MemoryHistoryStorage();
+  const nodes = [
+    { id: "text", type: "text", text: "Plain <b>card</b>\nFull text", color: "2", x: 0, y: 0 },
+    { id: "file", type: "file", file: "Folder/Note.md", x: 0, y: 0 },
+    { id: "link", type: "link", url: "https://example.com", x: 0, y: 0 },
+    { id: "group", type: "group", label: "Group", x: 0, y: 0 },
+    { id: "empty", type: "text", text: "", x: 0, y: 0 }
+  ];
+  storage.canvases.set("Test.canvas", JSON.stringify({ nodes }));
+  const tracker = new HistoryTracker(storage, () => firstSeen);
+  await tracker.refresh("Test.canvas");
+  const edited = { ...nodes[0], text: "Edited card\nUpdated full text", color: "#abcdef" };
+  storage.canvases.set("Test.canvas", JSON.stringify({ nodes: [edited, ...nodes.slice(1)] }));
+  await tracker.refresh("Test.canvas");
+  storage.canvases.set("Test.canvas", "{}");
+  const restarted = new HistoryTracker(storage, () => later);
+  const { deleted } = await restarted.refresh("Test.canvas");
+  assert.equal(deleted.length, 5);
+  assert.ok(deleted.every((card) => card.number === null && card.originalNumber === null));
+  assert.deepEqual(deleted.map((card) => card.id), ["empty", "file", "group", "link", "text"]);
+  const text = deleted.find((card) => card.id === "text");
+  assert.equal(text?.line, "Edited card");
+  assert.equal(text?.text, "Edited card\nUpdated full text");
+  assert.equal(text?.color, "#abcdef");
+  assert.equal(deleted.find((card) => card.id === "file")?.line, "Folder/Note.md");
+  assert.equal(deleted.find((card) => card.id === "link")?.line, "https://example.com");
+  assert.equal(deleted.find((card) => card.id === "group")?.line, "Group");
+  assert.equal(deleted.find((card) => card.id === "empty")?.text, "");
+  const note = await storage.readNote(historyPath("Test.canvas"));
+  assert.ok(note);
+  assert.equal(parseHistory(note).cards.length, 5);
+  assert.ok(note.includes("Original number: Non-numbered; last numbered prefix: Non-numbered"));
+  assert.throws(() => parseHistory(note.replace('"number":null', '"number":"unknown"')), /invalid/);
+  storage.canvases.set("Test.canvas", JSON.stringify({ nodes }));
+  assert.equal((await restarted.refresh("Test.canvas")).deleted.length, 0);
+  const restored = await storage.readNote(historyPath("Test.canvas"));
+  assert.ok(restored);
+  assert.ok(parseHistory(restored).cards.every((card) => card.deletions[0].restoredAt === later));
+});
+
+test("a non-numbered card keeps its ID and first number after becoming numbered", () => {
+  let history = reconcileHistory(emptyHistory(), parseCanvas(canvas(["a", "Plain card"])), firstSeen);
+  history = reconcileHistory(history, parseCanvas(canvas(["a", "3️⃣ Now numbered"])), later);
+  history = reconcileHistory(history, parseCanvas(canvas(["a", "No prefix"])), latest);
+  history = parseHistory(renderHistory(reconcileHistory(history, parseCanvas("{}"), latest)));
+  assert.equal(history.cards.length, 1);
+  assert.equal(history.cards[0].number, 3);
+  assert.equal(history.cards[0].originalNumber, 3);
+  assert.equal(history.cards[0].line, "3️⃣ Now numbered");
+  assert.equal(history.cards[0].text, "No prefix");
+  assert.equal(history.cards[0].firstSeen, firstSeen);
+});
+
 test("history retains the last observed color through prefix removal, deletion and restart", () => {
   const snapshot = (color?: string, text = "1️⃣ Card") => parseCanvas(JSON.stringify({ nodes: [
     { id: "a", type: "text", text, color, x: 0, y: 0 }

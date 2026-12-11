@@ -13,8 +13,8 @@ export interface HistoryCard {
   color?: string;
   line: string;
   text: string;
-  number: number;
-  originalNumber: number;
+  number: number | null;
+  originalNumber: number | null;
   firstSeen: string;
   lastSeen: string;
   deletedAt: string | null;
@@ -61,7 +61,9 @@ function isHistoryCard(value: unknown): value is HistoryCard {
   if (!isRecord(value) || typeof value.id !== "string" || !value.id ||
       typeof value.line !== "string" || typeof value.text !== "string" ||
       !(value.color === undefined || isCanvasColor(value.color)) ||
-      !isNumberEmoji(value.number) || !isNumberEmoji(value.originalNumber) ||
+      !(value.number === null || isNumberEmoji(value.number)) ||
+      !(value.originalNumber === null || isNumberEmoji(value.originalNumber)) ||
+      ((value.number === null) !== (value.originalNumber === null)) ||
       !isTimestamp(value.firstSeen) || !isTimestamp(value.lastSeen) ||
       !(value.deletedAt === null || isTimestamp(value.deletedAt)) ||
       !Array.isArray(value.deletions)) return false;
@@ -98,10 +100,11 @@ export function reconcileHistory(
   history: CanvasHistory, snapshot: CanvasSnapshot, timestamp: string
 ): CanvasHistory {
   const numbered = new Map(snapshot.entries.map((entry) => [entry.id, entry]));
+  const present = new Map(snapshot.cards.map((card) => [card.id, card]));
   const cards = history.cards.map((previous): HistoryCard => {
     const card = { ...previous, deletions: previous.deletions.map((event) => ({ ...event })) };
-    const node = snapshot.nodes.get(card.id);
-    if (!node) {
+    const current = present.get(card.id);
+    if (!current) {
       if (card.deletedAt === null) {
         card.deletedAt = timestamp;
         card.deletions.push({ detectedAt: timestamp, restoredAt: null });
@@ -113,22 +116,28 @@ export function reconcileHistory(
       card.deletedAt = null;
     }
     card.lastSeen = timestamp;
-    if (node.color === undefined) delete card.color;
-    else card.color = node.color;
-    if (node.text !== undefined) card.text = node.text;
+    if (current.color === undefined) delete card.color;
+    else card.color = current.color;
+    const text = snapshot.nodes.get(card.id)?.text;
+    if (text !== undefined) card.text = text;
     const entry = numbered.get(card.id);
     if (entry) {
       card.line = entry.line;
       card.number = entry.number;
+      card.originalNumber ??= entry.number;
+    } else if (card.number === null) {
+      card.line = current.line;
+      card.text = text ?? current.line;
     }
-    numbered.delete(card.id);
+    present.delete(card.id);
     return card;
   });
-  for (const entry of numbered.values()) {
+  for (const current of present.values()) {
+    const number = numbered.get(current.id)?.number ?? null;
     cards.push({
-      id: entry.id, line: entry.line, text: entry.text,
-      ...(entry.color === undefined ? {} : { color: entry.color }),
-      number: entry.number, originalNumber: entry.number,
+      id: current.id, line: current.line, text: snapshot.nodes.get(current.id)?.text ?? current.line,
+      ...(current.color === undefined ? {} : { color: current.color }),
+      number, originalNumber: number,
       firstSeen: timestamp, lastSeen: timestamp, deletedAt: null, deletions: []
     });
   }
@@ -139,7 +148,7 @@ export function deletedCards(history: CanvasHistory): HistoryCard[] {
   return history.cards.filter((card): card is HistoryCard & { deletedAt: string } =>
     card.deletedAt !== null)
     .sort((a, b) => Date.parse(b.deletedAt) - Date.parse(a.deletedAt) ||
-      a.number - b.number || a.id.localeCompare(b.id));
+      (a.number ?? 11) - (b.number ?? 11) || a.id.localeCompare(b.id));
 }
 
 function fencedText(text: string): string {
@@ -167,7 +176,7 @@ export function renderHistory(history: CanvasHistory): string {
     for (const card of cards) {
       lines.push(fencedText(card.line), "",
         `Node ID: ${card.id}`, "",
-        `Original number: ${card.originalNumber}; last numbered prefix: ${card.number}`, "",
+        `Original number: ${card.originalNumber ?? "Non-numbered"}; last numbered prefix: ${card.number ?? "Non-numbered"}`, "",
         `First seen: ${card.firstSeen}; last seen: ${card.lastSeen}`, "",
         `Deletion detected: ${card.deletedAt ?? "Not currently deleted"}`, "",
         "### Full card text", "", fencedText(card.text), "");

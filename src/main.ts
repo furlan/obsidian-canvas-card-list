@@ -4,6 +4,19 @@ import { HistoryCard, HistoryTracker, canvasPathFromHistory, historyPath } from 
 
 const VIEW_TYPE = "canvas-worktree-list";
 
+function renderCard(container: HTMLElement, card: { line: string; color?: string }): HTMLElement {
+  const row = container.createEl("div", { text: card.line, cls: "canvas-card-list-card" });
+  if (card.color !== undefined) {
+    const presets: Record<string, string> = {
+      "1": "red", "2": "orange", "3": "yellow", "4": "green", "5": "cyan", "6": "purple"
+    };
+    const color = presets[card.color];
+    row.style.setProperty("--canvas-card-list-color", color ?
+      `var(--canvas-color-${card.color}, rgb(var(--color-${color}-rgb)))` : card.color);
+  }
+  return row;
+}
+
 function relativeDeletionTime(timestamp: string | null): string {
   const difference = timestamp === null ? NaN : Date.parse(timestamp) - Date.now();
   if (!Number.isFinite(difference)) {
@@ -67,7 +80,7 @@ class CanvasListView extends ItemView {
         container.createEl("p", { text: "No numbered text cards found." });
       }
       for (const entry of state.entries) {
-        container.createEl("div", { text: entry.line });
+        renderCard(container, entry);
       }
       const allCards = container.createEl("section");
       allCards.createEl("h5", { text: "All cards" });
@@ -75,7 +88,7 @@ class CanvasListView extends ItemView {
         allCards.createEl("p", { text: "No cards found." });
       }
       for (const card of state.cards) {
-        allCards.createEl("div", { text: card.line });
+        renderCard(allCards, card);
       }
       container.createEl("h5", { text: "Deleted cards" });
       if (state.deleted.length === 0) {
@@ -92,7 +105,7 @@ class CanvasListView extends ItemView {
         const emoji = number === 10 ? "🔟" : `${number}\uFE0F\u20E3`;
         group.createEl("summary", { text: `${emoji} (${cards.length})` });
         for (const card of cards) {
-          const row = group.createEl("div", { text: card.line });
+          const row = renderCard(group, card);
           setTooltip(row, relativeDeletionTime(card.deletedAt));
         }
       }

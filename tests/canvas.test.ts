@@ -54,6 +54,21 @@ test("lists every card type bottom-to-top with left-to-right ties and untitled l
   assert.throws(() => parseCanvas('{"nodes":[{"id":"a","type":"link","x":0,"y":0}]}'), /URL/);
 });
 
+test("carries preset and custom colors across card types and rejects invalid colors", () => {
+  const nodes = [
+    { id: "text", type: "text", text: "1️⃣ Color", color: "1", x: 0, y: 0 },
+    { id: "file", type: "file", file: "Note.md", color: "#aBc123", x: 0, y: 1 },
+    { id: "link", type: "link", url: "https://example.com", color: "5", x: 0, y: 2 },
+    { id: "group", type: "group", color: "6", x: 0, y: 3 }
+  ];
+  const snapshot = parseCanvas(JSON.stringify({ nodes }));
+  assert.deepEqual(snapshot.cards.map((card) => card.color), ["6", "5", "#aBc123", "1"]);
+  assert.equal(snapshot.entries[0].color, "1");
+  for (const color of ["0", "7", "#abc", "#gg1234", "red", "", null, 1]) {
+    assert.throws(() => parseCanvas(JSON.stringify({ nodes: [{ ...nodes[0], color }] })), /invalid color/);
+  }
+});
+
 test("refreshes the selected file and rejects stale reads after switching or clearing", async () => {
   type File = { path: string; name: string };
   const pending: Array<{ file: File; resolve: (content: string) => void }> = [];
@@ -199,6 +214,21 @@ test("history remains present when a tracked ID becomes a non-text node", () => 
     parseCanvas('{"nodes":[{"id":"a","type":"file","file":"Note.md","x":0,"y":0}]}'), later);
   assert.equal(updated.cards[0].deletedAt, null);
   assert.equal(updated.cards[0].text, "0️⃣ Card");
+});
+
+test("history retains the last observed color through prefix removal, deletion and restart", () => {
+  const snapshot = (color?: string, text = "1️⃣ Card") => parseCanvas(JSON.stringify({ nodes: [
+    { id: "a", type: "text", text, color, x: 0, y: 0 }
+  ] }));
+  let history = reconcileHistory(emptyHistory(), snapshot("2"), firstSeen);
+  history = reconcileHistory(history, snapshot("#Ab12cD", "No prefix"), later);
+  history = parseHistory(renderHistory(reconcileHistory(history, parseCanvas("{}"), latest)));
+  assert.equal(deletedCards(history)[0].color, "#Ab12cD");
+  assert.throws(() => parseHistory(renderHistory(history).replace('"color":"#Ab12cD"', '"color":"bad"')),
+    /metadata is invalid/);
+  history = reconcileHistory(history, snapshot(), latest);
+  assert.equal(history.cards[0].color, undefined);
+  assert.deepEqual(parseHistory(renderHistory(history)), history);
 });
 
 test("deleted cards sort by most recent detection rather than emoji number", () => {

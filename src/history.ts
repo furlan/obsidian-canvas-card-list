@@ -1,4 +1,4 @@
-import { CanvasCard, CanvasEntry, CanvasSnapshot, isRecord, parseCanvas } from "./canvas";
+import { CanvasCard, CanvasEntry, CanvasSnapshot, isCanvasColor, isRecord, parseCanvas } from "./canvas";
 
 const HISTORY_SUFFIX = "-history.md";
 const MARKER = "<!-- canvas-card-history:v1\n";
@@ -10,6 +10,7 @@ export interface CardDeletion {
 
 export interface HistoryCard {
   id: string;
+  color?: string;
   line: string;
   text: string;
   number: number;
@@ -59,6 +60,7 @@ function isNumberEmoji(value: unknown): value is number {
 function isHistoryCard(value: unknown): value is HistoryCard {
   if (!isRecord(value) || typeof value.id !== "string" || !value.id ||
       typeof value.line !== "string" || typeof value.text !== "string" ||
+      !(value.color === undefined || isCanvasColor(value.color)) ||
       !isNumberEmoji(value.number) || !isNumberEmoji(value.originalNumber) ||
       !isTimestamp(value.firstSeen) || !isTimestamp(value.lastSeen) ||
       !(value.deletedAt === null || isTimestamp(value.deletedAt)) ||
@@ -111,6 +113,8 @@ export function reconcileHistory(
       card.deletedAt = null;
     }
     card.lastSeen = timestamp;
+    if (node.color === undefined) delete card.color;
+    else card.color = node.color;
     if (node.text !== undefined) card.text = node.text;
     const entry = numbered.get(card.id);
     if (entry) {
@@ -123,6 +127,7 @@ export function reconcileHistory(
   for (const entry of numbered.values()) {
     cards.push({
       id: entry.id, line: entry.line, text: entry.text,
+      ...(entry.color === undefined ? {} : { color: entry.color }),
       number: entry.number, originalNumber: entry.number,
       firstSeen: timestamp, lastSeen: timestamp, deletedAt: null, deletions: []
     });

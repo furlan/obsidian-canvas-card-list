@@ -7,8 +7,12 @@ import { HistoryCard, historyPath, parseHistory } from "../src/history";
 
 class Element {
   children: Element[] = [];
-  style: { whiteSpace?: string } = {};
+  properties = new Map<string, string>();
+  style = {
+    setProperty: (name: string, value: string): void => { this.properties.set(name, value); }
+  };
   tooltip?: string;
+  cls?: string;
 
   constructor(readonly tag = "div", readonly text?: string) {}
 
@@ -16,8 +20,9 @@ class Element {
     this.children = [];
   }
 
-  createEl(tag: string, options?: { text?: string }): Element {
+  createEl(tag: string, options?: { text?: string; cls?: string }): Element {
     const element = new Element(tag, options?.text);
+    element.cls = options?.cls;
     this.children.push(element);
     return element;
   }
@@ -322,6 +327,49 @@ test("sidebar lists all cards below numbered cards and updates their bottom-firs
   await settle();
   const empty = view.contentEl.children.find((element) => element.tag === "section");
   assert.equal(empty?.children[1].text, "No cards found.");
+  assert.deepEqual(app.errors, []);
+});
+
+test("sidebar renders plain-text card boxes with current colors and preserves deleted colors", async () => {
+  const vault = new Vault();
+  const nodes = [
+    ...["1", "2", "3", "4", "5", "6", "#12aBcF"].map((color, index) => ({
+      id: `color-${index}`, type: "text", text: `1️⃣ **${color}** <b>literal</b>\nBody`,
+      color, x: 0, y: index
+    })),
+    { id: "neutral", type: "file", file: "Folder/Note.md", x: 0, y: 8 }
+  ];
+  const file = await vault.create("Colors.canvas", JSON.stringify({ nodes }));
+  const workspace = new Workspace();
+  workspace.active = new FileView("canvas", file);
+  workspace.leaves.push({ view: workspace.active });
+  const app = { vault, workspace, errors: [] };
+  const { view } = startPlugin(app);
+  await settle();
+  const boxes = () => flatten(view.contentEl).filter((element) => element.cls === "canvas-card-list-card");
+  assert.equal(boxes().length, 15);
+  const colors = boxes().slice(0, 7).map((element) => element.properties.get("--canvas-card-list-color"));
+  assert.deepEqual(colors, [
+    ...["red", "orange", "yellow", "green", "cyan", "purple"].map((color, index) =>
+      `var(--canvas-color-${index + 1}, rgb(var(--color-${color}-rgb)))`),
+    "#12aBcF"
+  ]);
+  assert.equal(boxes()[0].text, "1️⃣ **1** <b>literal</b>");
+  assert.ok(boxes().every((element) => element.children.length === 0));
+  assert.equal(boxes().find((element) => element.text === "Folder/Note.md")?.properties.size, 0);
+
+  vault.contents.set(file.path, JSON.stringify({ nodes: [
+    { ...nodes[0], color: "#abcdef" },
+    { ...nodes[1], color: undefined }
+  ] }));
+  vault.emit("modify", file);
+  await settle();
+  assert.equal(boxes()[0].properties.get("--canvas-card-list-color"), "#abcdef");
+  assert.equal(boxes()[1].properties.size, 0);
+  assert.equal(boxes().filter((element) => element.tooltip !== undefined).length, 5);
+  const deletedCustom = boxes().find((element) => element.tooltip !== undefined &&
+    element.text?.includes("#12aBcF"));
+  assert.equal(deletedCustom?.properties.get("--canvas-card-list-color"), "#12aBcF");
   assert.deepEqual(app.errors, []);
 });
 

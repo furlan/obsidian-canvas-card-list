@@ -1,0 +1,12 @@
+.canvas-card-list-card {
+  box-sizing: border-box;
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px solid var(--canvas-card-list-color, var(--background-modifier-border-hover));
+  border-radius: var(--radius-m);
+  background-color: var(--background-primary);
+  background-color: color-mix(in srgb, var(--canvas-card-list-color, transparent) 10%, var(--background-primary));
+  color: var(--text-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const obsidianDir = join(root, "test-vault", "worktree-list-test-vault", ".obsidian");
 const pluginDir = join(obsidianDir, "plugins", "canvas-worktree-list");
-const files = ["manifest.json", "main.js"];
+const files = ["manifest.json", "main.js", "styles.css"];
 
 if (!statSync(obsidianDir).isDirectory()) {
   throw new Error(`Not an Obsidian vault configuration directory: ${obsidianDir}`);

@@ -88,7 +88,7 @@ class CanvasListView extends ItemView {
       return;
     }
 
-    container.createEl("p", { text: state.file.name });
+    container.createEl("h5", { text: state.file.name.replace(/\.canvas$/, "") });
     if (state.kind === "loading") {
       container.createEl("p", { text: "Loading Canvas…" });
     } else if (state.kind === "error") {

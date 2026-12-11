@@ -1,7 +1,7 @@
 {
   "id": "canvas-card-list",
   "name": "Canvas Card List",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "minAppVersion": "1.8.7",
   "description": "List numbered text cards from the active Canvas in a sidebar.",
   "author": "Canvas Card List contributors",

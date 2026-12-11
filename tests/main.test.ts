@@ -222,6 +222,19 @@ async function readHistory(vault: Vault, canvasPath: string): Promise<string> {
   return vault.read(file);
 }
 
+test("sidebar displays the canvas name without its extension using the deleted-cards heading style", () => {
+  const app = { vault: new Vault(), workspace: new Workspace(), errors: [] };
+  const { view } = startPlugin(app);
+  for (const [name, expected] of [["Test.canvas", "Test"], ["Notes.canvas.canvas", "Notes.canvas"]]) {
+    view.render({
+      kind: "ready", file: { path: name, name }, entries: [], cards: [], deleted: []
+    });
+    const headings = view.contentEl.children.filter((element) => element.tag === "h5");
+    assert.deepEqual(headings.map((element) => element.text), [expected, "Deleted cards"]);
+    assert.equal(view.contentEl.children.some((element) => element.text === name), false);
+  }
+});
+
 test("sidebar groups deleted cards by number with disclosure arrows and keeps card history on hover", async () => {
   const vault = new Vault();
   const file = await vault.create("Test.canvas", numberedCanvas([
